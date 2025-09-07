@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define ARENA_DEBUG
+// #define ARENA_DEBUG
 #define arena_alloc(arena, type) arena_push(arena, sizeof(type))
 #define arena_alloc_arr(arena, type, count) arena_push(arena, count * sizeof(type))
 

@@ -2,6 +2,7 @@
 
 #include "arena.h"
 #include "regex.h"
+#include "str.h"
 #include <stdint.h>
 
 typedef struct symbol_t {
@@ -12,7 +13,8 @@ typedef struct symbol_t {
 
 typedef struct token_t {
     Symbol* symbol;
-    char* content;
+    Str* content;
+    uint32_t offset;
 } Token;
 
 typedef struct tokenizer_t {

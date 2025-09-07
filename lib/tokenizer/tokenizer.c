@@ -1,31 +1,37 @@
 #include "tokenizer.h"
 #include "arena.h"
 #include "regex.h"
+#include "str.h"
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define ERROR(fmt, ...) \
     fprintf(stderr, "[Tokenizer] Panic! " fmt "\n", ##__VA_ARGS__);
 
 enum MATCH_RESULT {
-    TOKENIZER_ERROR = 0,
     TOKEN_MATCHED = 1,
     NO_MATCH = 2,
 };
 
+typedef enum tokenizer_state_t {
+    TOKENIZER_SEARCHING = 0,
+    TOKENIZER_END_OF_INPUT = 1,
+    TOKENIZER_INVALID_INPUT = 2,
+    TOKENIZER_ERROR = 3,
+} TOKENIZER_STATE;
+
 Tokenizer* tokenizer_init(Arena* arena) {
     Tokenizer* tokenizer = arena_alloc(arena, Tokenizer);
 
-    tokenizer->symbols = arena_alloc_arr(arena, Symbol*, 10);
-    tokenizer->tokens = arena_alloc_arr(arena, Token*, 10);
+    tokenizer->symbols_max_len = 100;
+    tokenizer->tokens_max_len = 5;
 
     tokenizer->symbols_len = 0;
     tokenizer->tokens_len = 0;
 
-    tokenizer->symbols_max_len = 10;
-    tokenizer->tokens_max_len = 10;
+    tokenizer->symbols = arena_alloc_arr(arena, Symbol*, tokenizer->symbols_max_len);
+    tokenizer->tokens = arena_alloc_arr(arena, Token*, tokenizer->tokens_max_len);
 
     return tokenizer;
 }
@@ -37,7 +43,7 @@ static Symbol* _tokenizer_alloc_symbol(Tokenizer* tokenizer, Arena* arena) {
         Symbol** tmp = tokenizer->symbols;
         tokenizer->symbols =
             arena_alloc_arr(arena, Symbol*, tokenizer->symbols_len * 2);
-        memcpy(tokenizer->symbols, tmp, tokenizer->symbols_max_len);
+        memcpy(tokenizer->symbols, tmp, sizeof(Symbol*) * tokenizer->symbols_max_len);
         tokenizer->symbols_max_len *= 2;
     }
 
@@ -57,7 +63,7 @@ void tokenizer_add_symbol(Arena* arena,
 
     uint32_t expr_size = strlen(pattern);
     symbol->pattern = arena_alloc_arr(arena, char, expr_size + 1);
-    memcpy(symbol->pattern, pattern, expr_size);
+    memcpy(symbol->pattern, pattern, sizeof(char) * expr_size);
     symbol->pattern[expr_size] = '\0';
 }
 
@@ -75,7 +81,7 @@ static uint8_t _tokenizer_compile_symbols(Tokenizer* tokenizer) {
 
     for (uint32_t symbol = 0; symbol < tokenizer->symbols_len; symbol++) {
         s = tokenizer->symbols[symbol];
-        if (regcomp(&s->re, s->pattern, REG_EXTENDED | REG_NOSUB) != 0) {
+        if (regcomp(&s->re, s->pattern, REG_EXTENDED) != 0) {
             ERROR("Invalid regex pattern: %s", s->pattern);
             return 0;
         }
@@ -90,13 +96,17 @@ static void _tokenizer_free_compiled_symbols(Tokenizer* tokenizer) {
 }
 
 static Token* _tokenizer_alloc_token(Tokenizer* tokenizer, Arena* arena) {
+    printf("Allocating new token %d...\n", tokenizer->tokens_len);
     Token* ret = 0;
 
     if (tokenizer->tokens_len == tokenizer->tokens_max_len) {
+        printf("Reallocating...");
         Token** tmp = tokenizer->tokens;
-        tokenizer->tokens =
-            arena_alloc_arr(arena, Token*, tokenizer->tokens_len * 2);
-        memcpy(tokenizer->tokens, tmp, tokenizer->tokens_max_len);
+        tokenizer->tokens = arena_alloc_arr(arena, Token*, tokenizer->tokens_len * 2);
+        // for (int i = 0; i < tokenizer->tokens_len; i++) {
+        //     tokenizer->tokens[i] = tmp[i];
+        // }
+        memcpy(tokenizer->tokens, tmp, sizeof(Token*) * tokenizer->tokens_max_len);
         tokenizer->tokens_max_len *= 2;
     }
 
@@ -107,26 +117,26 @@ static Token* _tokenizer_alloc_token(Tokenizer* tokenizer, Arena* arena) {
     return ret;
 }
 
-static void _tokenizer_add_token(Tokenizer* tokenizer, Arena* arena, Symbol* symbol, char* sequence) {
+static Token* _tokenizer_add_token(Tokenizer* tokenizer, Arena* arena, Symbol* symbol, Str* sequence, regmatch_t* match) {
     Token* token = _tokenizer_alloc_token(tokenizer, arena);
-    uint32_t sequence_len = strlen(sequence);
+
+    token->content = str_substr(arena, sequence, match->rm_so, match->rm_eo - match->rm_so);
+    token->offset = match->rm_so;
     token->symbol = symbol;
-    token->content = arena_alloc_arr(arena, char, sequence_len + 1);
-    memcpy(token->content, sequence, sequence_len);
-    token->content[sequence_len] = '\0';
+
+    return token;
 }
 
 static enum MATCH_RESULT
-tokenizer_match(Tokenizer* tokenizer, Arena* persistent, Arena* scratch, char* sequence) {
+tokenizer_match(Tokenizer* tokenizer, Arena* persistent, Arena* scratch, Str* sequence, Token** token) {
     regex_t re;
-    regmatch_t* matches = arena_alloc(scratch, regmatch_t);
+    regmatch_t* match = arena_alloc(scratch, regmatch_t);
     Symbol* symbol;
 
     for (uint32_t i = 0; i < tokenizer->symbols_len; i++) {
         symbol = tokenizer->symbols[i];
-        if (regexec(&symbol->re, sequence, 1, matches, 0) != REG_NOMATCH) {
-            _tokenizer_add_token(tokenizer, persistent, symbol, sequence);
-            printf("Token matched: %s\n", sequence);
+        if (regexec(&symbol->re, sequence->buffer, 1, match, 0) != REG_NOMATCH) {
+            *token = _tokenizer_add_token(tokenizer, persistent, symbol, sequence, match);
             return TOKEN_MATCHED;
         }
     }
@@ -141,26 +151,24 @@ void tokenizer_tokenize(Arena* arena,
     uint32_t input_size = strlen(stream);
     Arena* scratch_arena = arena_init();
 
+    Str* str = str_from_charptr(scratch_arena, stream);
+    Token* token = 0;
+
     if (!_tokenizer_compile_symbols(tokenizer)) {
         ERROR("Invalid symbol. See above log for details");
     }
 
-    char* buff = arena_alloc_arr(scratch_arena, char, 32);
-    uint32_t buff_pos = 0;
-    uint32_t buff_size = 32;
-
-    while (offset < input_size) {
-        buff[buff_pos++] = stream[offset++];
-        buff[buff_pos++] = '\0';
-        switch (tokenizer_match(tokenizer, arena, scratch_arena, buff)) {
+    TOKENIZER_STATE state = TOKENIZER_SEARCHING;
+    while (state == TOKENIZER_SEARCHING) {
+        switch (tokenizer_match(tokenizer, arena, scratch_arena, str, &token)) {
             case TOKEN_MATCHED:
-                buff_pos = 0;
-                buff[buff_pos] = '\0';
+                str_skip(str, token->content->len);
+                if (str->len == 0) {
+                    state = TOKENIZER_END_OF_INPUT;
+                }
                 break;
             case NO_MATCH:
-                break;
-            case TOKENIZER_ERROR:
-                exit(1);
+                state = TOKENIZER_INVALID_INPUT;
                 break;
         }
     }

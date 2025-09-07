@@ -8,7 +8,7 @@
 #define LOG(fmt, ...) printf("[Arena] " fmt "\n", ##__VA_ARGS__);
 #else
 
-#define LOG(str)
+#define LOG(str, ...)
 
 #endif /* ifdef ARENA_DEBUG */
 
