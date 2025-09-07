@@ -1,0 +1,29 @@
+# Start from a sane base and override
+BasedOnStyle: LLVM
+
+# Indentation / tabs
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# Pointer/star placement:
+# Left -> bind '*' to the type: `int* a;`
+DerivePointerAlignment: false
+PointerAlignment: Left
+
+# Braces on the same line (functions, control statements, etc.)
+BreakBeforeBraces: Attach
+
+# Other useful settings
+IndentCaseLabels: true
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: false
+SpacesBeforeTrailingComments: 1
+
+# Disable automatic line wrapping (optional — set a number if you want a limit)
+ColumnLimit: 0
+# BinPackParameters: false # each param on a separate line if needed
+# BinPackArguments: false # each argument on a separate line if needed
+# AllowAllParametersOfDeclarationOnNextLine: true
+# AllowAllArgumentsOnNextLine: true
+# BreakBeforeBinaryOperators: NonAssignment
